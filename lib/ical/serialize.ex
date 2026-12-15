@@ -1,11 +1,11 @@
 defmodule ICal.Serialize do
   @moduledoc false
 
-  # Escapes backslashes, commas, semicolons and newlines
+  # Escapes backslashes, commas, semicolons and newlines (LF, CRLF and a bare CR all become `\n`, so a value can never contain a raw line break)
   def value(x) when is_binary(x) do
     x
     |> String.replace(~r{([\\,;])}, "\\\\\\g{1}")
-    |> String.replace("\n", ~S"\n")
+    |> String.replace(["\r\n", "\n", "\r"], ~S"\n")
   end
 
   def value(x) when is_integer(x), do: Integer.to_string(x)
@@ -73,7 +73,7 @@ defmodule ICal.Serialize do
       fn
         {key, %{params: params, value: v}}, acc when is_binary(key) ->
           param_string =
-            Enum.map(params, fn {key, v} -> [?;, key, ?=, value(v)] end)
+            Enum.map(params, fn {key, v} -> [?;, key, ?=, param_value(v)] end)
 
           acc ++ [key, param_string, ?:, v, ?\n]
 
@@ -88,7 +88,7 @@ defmodule ICal.Serialize do
     |> Enum.map(fn component ->
       Enum.map(component, fn
         {key, params, value} ->
-          param_ics = Enum.map(params, fn {key, value} -> [?;, key, ?=, value(value)] end)
+          param_ics = Enum.map(params, fn {key, value} -> [?;, key, ?=, param_value(value)] end)
           [key, param_ics, ?:, value, ?\n]
 
         line ->
@@ -130,7 +130,7 @@ defmodule ICal.Serialize do
   end
 
   def to_quoted_value(value) do
-    [?", escaped_quotes(value), ?"]
+    [?", encode_param_text(value), ?"]
   end
 
   # creates a conformant comma-separated list
@@ -140,7 +140,61 @@ defmodule ICal.Serialize do
     |> Enum.intersperse(",")
   end
 
-  def escaped_quotes(x) do
-    String.replace(x, ~S|"|, ~S|\"|)
+  # A parameter value as RFC 5545 section 3.2 writes it: in double quotes when it holds `,` `;` or `:` (a backslash is no escape there), with `^`, `"` and line breaks encoded as RFC 6868 (`^^`, `^'`, `^n`). A value that is not text goes through `value/1`.
+  # Limitation: the parser unquotes a quoted value but does not decode RFC 6868, so `^'` is read back as written.
+  def param_value(x) when is_binary(x) do
+    encoded = encode_param_text(x)
+
+    if String.contains?(encoded, [",", ";", ":"]), do: [?", encoded, ?"], else: encoded
+  end
+
+  def param_value(x), do: value(x)
+
+  defp encode_param_text(x) do
+    x
+    |> String.replace("^", "^^")
+    |> String.replace(~S|"|, "^'")
+    |> String.replace(["\r\n", "\n", "\r"], "^n")
+  end
+
+  @max_line_octets 75
+
+  @doc """
+  Turns serialized iodata (lines ending in `\\n`) into a one-element iolist of RFC 5545 section 3.1 lines: each ends with CRLF, and lines longer than 75 octets are folded (CRLF and a space) without splitting a UTF-8 character.
+
+  Limitations: this relies on values holding no raw line break (`value/1` escapes them), as every `\\n` or `\\r\\n` is taken as a line end. It is one pass over the whole output, with a validity check of up to 3 prefixes per fold, so the cost is linear in its size. Text that is not valid UTF-8 is cut at 75 octets wherever that falls.
+  """
+  @spec crlf_and_fold(iodata()) :: iolist()
+  def crlf_and_fold(iodata) do
+    folded =
+      iodata
+      |> IO.iodata_to_binary()
+      |> String.split(~r/\r?\n/)
+      |> Enum.map_join("\r\n", &fold_line/1)
+
+    [folded]
+  end
+
+  defp fold_line(line) when byte_size(line) <= @max_line_octets, do: line
+
+  defp fold_line(line) do
+    {first, rest} = split_octets(line, @max_line_octets)
+    first <> fold_rest(rest)
+  end
+
+  # continuation lines start with a space, so they hold one octet less of content
+  defp fold_rest(""), do: ""
+
+  defp fold_rest(rest) do
+    {chunk, rest} = split_octets(rest, @max_line_octets - 1)
+    "\r\n " <> chunk <> fold_rest(rest)
+  end
+
+  # the longest start of `text` that is at most `max` octets and ends on a character boundary
+  defp split_octets(text, max) when byte_size(text) <= max, do: {text, ""}
+
+  defp split_octets(text, max) do
+    cut = Enum.find(max..1//-1, fn n -> String.valid?(binary_part(text, 0, n)) end) || max
+    {binary_part(text, 0, cut), binary_part(text, cut, byte_size(text) - cut)}
   end
 end
