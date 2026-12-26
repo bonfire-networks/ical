@@ -97,23 +97,23 @@ defmodule ICal.SerializeTest do
     end
 
     test "a plain value stays unquoted" do
-      assert param_line("Jane Doe") == "X-P;CN=Jane Doe:v\n"
+      assert param_line("Jane Doe") == "X-P;CN=Jane Doe:v\r\n"
     end
 
     test "a value with a comma, semicolon or colon is quoted, never backslash-escaped" do
-      assert param_line("Doe, Jane") == "X-P;CN=\"Doe, Jane\":v\n"
-      assert param_line("a;b") == "X-P;CN=\"a;b\":v\n"
-      assert param_line("a:b") == "X-P;CN=\"a:b\":v\n"
+      assert param_line("Doe, Jane") == "X-P;CN=\"Doe, Jane\":v\r\n"
+      assert param_line("a;b") == "X-P;CN=\"a;b\":v\r\n"
+      assert param_line("a:b") == "X-P;CN=\"a:b\":v\r\n"
     end
 
     test "a double quote is written as ^' (RFC 6868)" do
-      assert param_line("Jane \"JD\" Doe") == "X-P;CN=Jane ^'JD^' Doe:v\n"
+      assert param_line("Jane \"JD\" Doe") == "X-P;CN=Jane ^'JD^' Doe:v\r\n"
     end
 
     test "a line break is written as ^n and a caret as ^^ (RFC 6868)" do
-      assert param_line("a\nb") == "X-P;CN=a^nb:v\n"
-      assert param_line("a\r\nb") == "X-P;CN=a^nb:v\n"
-      assert param_line("a^b") == "X-P;CN=a^^b:v\n"
+      assert param_line("a\nb") == "X-P;CN=a^nb:v\r\n"
+      assert param_line("a\r\nb") == "X-P;CN=a^nb:v\r\n"
+      assert param_line("a^b") == "X-P;CN=a^^b:v\r\n"
     end
 
     test "a value with a comma is read back as the original" do
@@ -136,7 +136,7 @@ defmodule ICal.SerializeTest do
     end
 
     test "all the encoded characters together" do
-      assert param_line("^\"\r\n\r\n,^^") == "X-P;CN=\"^^^'^n^n,^^^^\":v\n"
+      assert param_line("^\"\r\n\r\n,^^") == "X-P;CN=\"^^^'^n^n,^^^^\":v\r\n"
     end
   end
 
